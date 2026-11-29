@@ -1,6 +1,6 @@
 # V91 Agathon
 
-V91 Agathon provides local audit primitives and explicitly bounded learning-component placeholders. It is not a distributed control plane or a production ledger service.
+V91 Agathon provides local audit primitives, bounded peer-coordination building blocks, and explicitly authorized control adapters for local test components. It is not a production distributed control plane or a production ledger service.
 
 ## License and distribution (operator grant)
 
@@ -46,19 +46,23 @@ GitHub Actions runs source compilation and the test suite on pushes and pull req
 - `HashChainAuditLogger`: existing append-only JSONL API with sequence and previous-hash checks, canonical SHA-256 records, and fail-closed behavior. Its existing record schema is preserved.
 - `ledger` module: stricter local JSONL ledger with UTC timestamp validation, symlink rejection, sequence/hash checks, explicit append and read-only verification. Run `python -m v91.ledger --ledger .\runtime\audit.jsonl verify` to verify without changing the file. Append is explicit: `python -m v91.ledger --ledger .\runtime\audit.jsonl append --action TASK_STARTED --actor local-worker --data-json '{"purpose":"verify input file"}'`.
 - `AuditDeep`: in-memory hash-chain verification and Ed25519 sign/verify helpers; signing keys are not persisted.
+- `MultiNodeOrchestrator` (`src/v91/multinode.py`): explicit registration and synchronous start/stop lifecycle for caller-supplied local adapters, including rollback and cleanup retry. This is local lifecycle management, not distributed orchestration.
+- `peer_coordination` (`src/v91/peer_coordination.py`): explicit peer registration, signed message envelopes, expiry, revocation, monotone sequence/replay checks, fixed minimal scopes, and per-peer failure isolation. It does not discover peers or open network connections; the in-memory transport is for demonstration/testing.
+- `control_adapter` (`src/v91/control_adapter.py`): fail-closed pause/resume/isolate/restore actions on explicitly registered in-process test components, with policy checks, rollback snapshots, and two-phase audit journaling. It does not control external systems.
 - `V91Runtime.process_data`: returns the input unchanged; no hidden transformation is performed.
 - `SemgrepIntegrator.available`: checks whether the optional Semgrep package is importable.
 
 The new `ledger` module is additive: it does not silently change or migrate records written by `HashChainAuditLogger`. The two log formats are distinct and must not be mixed in one file.
 
-## Explicitly not implemented
+## Explicitly not implemented or not verified
 
 - Semgrep scanning and policy generation.
-- Remote/multi-node orchestration or lifecycle management.
+- Network transport, peer discovery, real distributed/multi-node operation, and production orchestration. The peer transport contract and in-memory test adapter do not prove communication between separate processes or physical nodes.
+- Control adapters for real external systems; the current control adapter acts only on explicitly registered in-process test components.
 - Persistent signing-key management, independent time witness, WORM storage, or production ledger service.
-- Hardware telemetry, model training, or autonomous production actions.
+- Hardware telemetry, model training, autonomous production actions, or any physical-world outcome measurement.
 
-These limitations raise explicit `NotImplementedError` where an operation is not implemented; the package does not claim those actions occurred.
+Unsupported operations remain explicit and must not be represented as completed. Local implementation, CI success, and a merged PR do not establish deployment, production readiness, or real-world impact.
 
 ## Evidence boundaries
 
