@@ -51,13 +51,13 @@ GitHub Actions runs source compilation and the test suite on pushes and pull req
 - `FileTransport` (`src/v91/transport.py`): second, interchangeable adapter for the same `PeerTransport` contract: atomic file-based envelope exchange between separate processes on one host (temp file + `os.replace`, FIFO order, single-consumer claim, quarantine for corrupt files). No network, no discovery, no remote code. It proves the contract is swappable and that separated local processes can exchange signed envelopes; it does not prove operation across physical nodes.
 - `control_adapter` (`src/v91/control_adapter.py`): fail-closed pause/resume/isolate/restore actions on explicitly registered in-process test components, with policy checks, rollback snapshots, and two-phase audit journaling. It does not control external systems.
 - `V91Runtime.process_data`: returns the input unchanged; no hidden transformation is performed.
-- `SemgrepIntegrator.available`: checks whether the optional Semgrep package is importable.
+- `SemgrepIntegrator` (`src/v91/pipeline.py`): optional, offline Semgrep adapter (Issue #24 point 7). `available()` checks the importable package or a `semgrep` binary on PATH. `integrate(targets, config_path)` runs ONE bounded scan with a LOCAL rule file only (`--config`, `--metrics off`, `SEMGREP_SEND_METRICS=off`, subprocess timeout, no registry fetch); without the tool it returns the honest status `NOT_AVAILABLE` (no scan, no findings; core operation continues). A non-zero or unparsable scan is `FAILED`, never a clean result. `generate_policy` renders a deterministic report ONLY from an `EXECUTED` scan; findings are reported matches, not verified vulnerabilities (SCAN != CLEAN, POLICY != ENFORCEMENT).
 
 The new `ledger` module is additive: it does not silently change or migrate records written by `HashChainAuditLogger`. The two log formats are distinct and must not be mixed in one file.
 
 ## Explicitly not implemented or not verified
 
-- Semgrep scanning and policy generation.
+- Semgrep as a required dependency, network rule fetches, or an always-on scan service: the adapter stays optional and offline; no real-codebase scan has been executed or verified in CI (mechanism only, SCRIPTED != RUNNING).
 - Network transport, peer discovery, real distributed/multi-node operation, and production orchestration. The peer transport contract and in-memory test adapter do not prove communication between separate processes or physical nodes.
 - Control adapters for real external systems; the current control adapter acts only on explicitly registered in-process test components.
 - Persistent signing-key management, independent time witness, WORM storage, or production ledger service.

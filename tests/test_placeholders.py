@@ -4,13 +4,21 @@ from v91.multinode import MultiNodeOrchestrator, NodeLifecycleError
 from v91.pipeline import SemgrepIntegrator
 
 
-def test_semgrep_placeholder_imports_but_never_claims_a_scan():
-    integrator = SemgrepIntegrator()
-    assert isinstance(integrator.available(), bool)
-    with pytest.raises(NotImplementedError, match="no scan was executed"):
-        integrator.integrate()
-    with pytest.raises(NotImplementedError, match="no policy was generated"):
-        integrator.generate_policy()
+def test_semgrep_adapter_without_tool_makes_no_scan_claim(tmp_path):
+    integrator = SemgrepIntegrator(availability=lambda: False)
+    assert integrator.available() is False
+    config = tmp_path / "rules.yaml"
+    config.write_text("rules: []\n", encoding="utf-8")
+    target = tmp_path / "code.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+
+    result = integrator.integrate([str(target)], str(config))
+
+    assert result["status"] == "NOT_AVAILABLE"
+    assert result["scan_executed"] is False
+    assert result["findings_count"] == 0
+    with pytest.raises(ValueError, match="no policy was generated"):
+        integrator.generate_policy(result)
 
 
 class FakeLocalNode:
