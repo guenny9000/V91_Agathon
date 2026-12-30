@@ -19,6 +19,18 @@ def test_hash_chain_logger_appends_and_verifies(tmp_path):
     assert logger.verify_chain() == [first, second]
 
 
+def test_append_after_reopen_preserves_sequence_and_public_list(tmp_path):
+    path = tmp_path / "audit.jsonl"
+    first = HashChainAuditLogger(path).log("LOGIN", "demo-user")
+
+    reopened = HashChainAuditLogger(path)
+    second = reopened.log("REVIEW", "demo-user", {"accepted": True})
+
+    assert second["seq"] == 1
+    assert second["prev_hash"] == first["hash"]
+    assert reopened.verify_chain() == [first, second]
+
+
 def test_hash_chain_detects_tampering_and_preserves_file(tmp_path):
     path = tmp_path / "audit.jsonl"
     logger = HashChainAuditLogger(path)

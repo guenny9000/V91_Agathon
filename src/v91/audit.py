@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -67,14 +68,13 @@ class HashChainAuditLogger:
         except ValueError as exc:
             raise ValueError("Audit record timestamp is not valid ISO-8601 UTC.") from exc
 
-    def _read_verified(self) -> list[dict[str, Any]]:
-        """Load and verify records; an empty file is only valid if WE created it."""
+    def _iter_verified(self) -> Iterator[dict[str, Any]]:
+        """Yield each verified record without retaining the whole chain."""
         raw = self.log_file.read_text(encoding="utf-8")
         if not raw.strip():
             if self._created_here:
-                return []
+                return
             raise ValueError("Audit file exists but is empty; refusing to treat it as a valid chain.")
-        records: list[dict[str, Any]] = []
         expected_prev = ZERO_HASH
         for expected_seq, line in enumerate(raw.splitlines()):
             if not line.strip():
@@ -100,8 +100,11 @@ class HashChainAuditLogger:
             if not isinstance(actual_hash, str) or actual_hash != self._hash_record(record):
                 raise ValueError(f"hash mismatch at audit line {expected_seq + 1}.")
             expected_prev = actual_hash
-            records.append(record)
-        return records
+            yield record
+
+    def _read_verified(self) -> list[dict[str, Any]]:
+        """Load and verify records; an empty file is only valid if WE created it."""
+        return list(self._iter_verified())
 
     def verify_chain(self) -> list[dict[str, Any]]:
         if not self.log_file.exists():
@@ -124,10 +127,13 @@ class HashChainAuditLogger:
         try:
             os.write(lock_fd, f"pid={os.getpid()} token={token}\n".encode("ascii"))
             os.fsync(lock_fd)
-            records = self._read_verified()
-            previous = records[-1]["hash"] if records else ZERO_HASH
+            record_count = 0
+            previous = ZERO_HASH
+            for verified_record in self._iter_verified():
+                record_count += 1
+                previous = verified_record["hash"]
             record: dict[str, Any] = {
-                "seq": len(records),
+                "seq": record_count,
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                 "action": action.strip(),
                 "user": user.strip(),
