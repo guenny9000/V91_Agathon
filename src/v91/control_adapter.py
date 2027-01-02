@@ -66,6 +66,7 @@ class AuditJournal(Protocol):
 
 
 class TestComponent:
+    __test__ = False  # pytest must not collect this production fixture as a test class
     """Explicitly local, in-process test target. NOT a real system.
 
     Holds a small mutable payload so tests can prove that pause and
