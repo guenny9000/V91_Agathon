@@ -373,6 +373,8 @@ print(json.dumps(cycle_b.process_one(), sort_keys=True), flush=True)
         assert store_a.verify()["records"] >= 4
         assert store_b_check.verify()["status"] == "VALID"
         assert store_b_check.verify()["records"] >= 6
+        # A new store instance after the worker process exits still blocks replay.
+        assert store_b_check.claim_task("node-a", "task-process-001") is False
     finally:
         if process.poll() is None:
             process.kill()
