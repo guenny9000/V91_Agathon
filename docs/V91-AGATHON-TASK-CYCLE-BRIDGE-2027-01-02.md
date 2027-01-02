@@ -18,9 +18,16 @@ engine.
 - The local executor is injected by the operator and runs only after
   `authorize(task) is True` and an atomic `claim_task(peer_id, task_id)`
   returns True.
-- The caller supplies durable sequence allocation, idempotency storage,
-  audit storage, and result storage. A memory-only callback is suitable
-  for tests, not restart-safe production.
+- `TaskCycleDurableStore` provides durable callbacks using the existing
+  `v91.ledger` for sequence allocation, audit and result receipts, plus
+  atomic one-shot claim marker files for idempotency. It also exposes
+  `accept_peer_sequence(peer_id, sequence)`, an atomic per-peer high-water
+  mark guarded by a fail-closed lock and a state digest. Pass this method as
+  `sequence_guard` when constructing `PeerRegistry` to reject replay after
+  a process restart. Without that optional callback, PeerRegistry replay
+  state remains in-memory. Configure protected absolute paths. Claim markers
+  and stale sequence locks are never auto-deleted; failures require manual
+  inspection. The caller still owns path permissions, backups and recovery.
 - Missing measurements remain `UNKNOWN`; an executed task is not
   automatically a measured impact.
 - Processing is one message per explicit `process_one()` call. No daemon,
