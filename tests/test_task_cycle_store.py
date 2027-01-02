@@ -130,3 +130,16 @@ def test_peer_sequence_floor_rejects_bool_and_invalid_values(tmp_path):
     for value in (True, False, 0, -1, "1", None):
         with pytest.raises(TaskCycleStoreError):
             store.accept_peer_sequence("node-b", value)
+
+
+def test_peer_sequence_floor_stays_advanced_if_ledger_receipt_fails(tmp_path):
+    store = _store(tmp_path)
+    ledger_lock = tmp_path / "node-a.jsonl.lock"
+    ledger_lock.write_text("stale ledger lock; inspect manually", encoding="ascii")
+    with pytest.raises(LedgerError):
+        store.accept_peer_sequence("node-b", 11)
+    assert store.accept_peer_sequence("node-b", 11) is False
+    assert (store.sequence_dir / (
+        __import__("hashlib").sha256(b"node-b").hexdigest() + ".json"
+    )).exists()
+    assert ledger_lock.exists()
