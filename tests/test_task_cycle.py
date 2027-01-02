@@ -284,7 +284,7 @@ registry_b.register("node-a", peer_a_public, ["task_offer"])
 
 def execute_task(task):
     with open(exec_marker, "a", encoding="utf-8") as stream:
-        stream.write(task["task_id"] + "\n")
+        stream.write(task["task_id"])
     return {
         "wirkung": ["read-only task completed in child process"],
         "artefakte": ["fixture:child-process"],
