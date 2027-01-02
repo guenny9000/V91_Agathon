@@ -9,6 +9,7 @@ manual inspection rather than risking duplicate execution.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tempfile
 from collections.abc import Mapping
