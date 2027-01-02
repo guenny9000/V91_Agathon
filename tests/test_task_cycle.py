@@ -132,7 +132,7 @@ def test_handler_failure_is_returned_as_data_not_hidden():
 
 
 def test_result_from_wrong_peer_is_not_accepted():
-    agent_a, agent_b, inbox_a, *_ = make_pair()
+    agent_a, agent_b, inbox_a, inbox_b, key_a, key_b, events = make_pair()
     envelope = build_envelope(
         type="task_result", peer_id="agent-b", seq=1,
         issued_at=NOW.isoformat(),
@@ -140,9 +140,7 @@ def test_result_from_wrong_peer_is_not_accepted():
         scopes=["task_result"],
         body='{"result":{},"status":"COMPLETED","task_id":"not-pending"}',
     )
-    key_b = _[1] if False else None
     # A valid registered peer may still not complete an unrequested task.
-    _, _, _, _, _, key_b, _events = make_pair()
     signed = sign_envelope(envelope, key_b.sign)
     inbox_a.deliver(signed)
     result = agent_a.run_once()
