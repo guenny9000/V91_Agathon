@@ -318,7 +318,9 @@ class PeerRegistry:
     registration fixes the public key and the minimal scope set; messages
     are accepted only when signature, expiry, revocation, replay and scope
     checks all pass. Peer failures are recorded per peer and never block
-    verification of other peers (failure isolation).
+    verification of other peers (failure isolation). By default replay
+    sequence state is in-memory; callers may supply a durable sequence_guard
+    to reject replay across process restarts. Guard failures fail closed.
     """
 
     def __init__(
@@ -503,6 +505,7 @@ __all__ = [
     "REJECTED_ISOLATED",
     "REJECTED_MALFORMED",
     "REJECTED_REPLAY",
+    "REJECTED_SEQUENCE_STATE",
     "REJECTED_REVOKED",
     "REJECTED_SCHEMA",
     "REJECTED_SCOPE_ESCALATION",
