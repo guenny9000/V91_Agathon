@@ -46,6 +46,7 @@ REJECTED_EXPIRED = "REJECTED_EXPIRED"
 REJECTED_SCOPE_ESCALATION = "REJECTED_SCOPE_ESCALATION"
 REJECTED_INVALID_SIGNATURE = "REJECTED_INVALID_SIGNATURE"
 REJECTED_REPLAY = "REJECTED_REPLAY"
+REJECTED_SEQUENCE_STATE = "REJECTED_SEQUENCE_STATE"
 
 _PEER_ACTIVE = "ACTIVE"
 _PEER_STALE = "STALE"
@@ -324,9 +325,13 @@ class PeerRegistry:
         self,
         verifier: SignatureVerifier,
         now_provider: Callable[[], datetime] | None = None,
+        sequence_guard: Callable[[str, int], bool] | None = None,
     ) -> None:
         self._verifier = verifier
         self._now_provider = now_provider or (lambda: datetime.now(timezone.utc))
+        if sequence_guard is not None and not callable(sequence_guard):
+            raise PeerCoordinationError("sequence_guard must be callable")
+        self._sequence_guard = sequence_guard
         self._peers: dict[str, _PeerRecord] = {}
 
     def register(self, peer_id: str, public_key_b64: str, scopes: list[str]) -> None:
@@ -427,6 +432,23 @@ class PeerRegistry:
             return Verdict(
                 REJECTED_REPLAY, envelope["peer_id"], envelope["seq"], "seq not above last_seq"
             )
+        if self._sequence_guard is not None:
+            try:
+                sequence_accepted = self._sequence_guard(envelope["peer_id"], envelope["seq"]) is True
+            except Exception as exc:
+                return Verdict(
+                    REJECTED_SEQUENCE_STATE,
+                    envelope["peer_id"],
+                    envelope["seq"],
+                    f"durable sequence state unavailable: {type(exc).__name__}",
+                )
+            if not sequence_accepted:
+                return Verdict(
+                    REJECTED_REPLAY,
+                    envelope["peer_id"],
+                    envelope["seq"],
+                    "sequence not above durable peer floor",
+                )
         record.last_seq = envelope["seq"]
         record.last_seen = now.isoformat()
         if record.state == _PEER_STALE:
