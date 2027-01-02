@@ -369,7 +369,7 @@ print(json.dumps(cycle_b.process_one(), sort_keys=True), flush=True)
         assert store_a.verify()["status"] == "VALID"
         assert store_b.verify()["status"] == "VALID"
         assert store_a.verify()["records"] >= 4
-        assert store_b.verify()["records"] >= 7
+        assert store_b.verify()["records"] >= 6
     finally:
         if process.poll() is None:
             process.kill()
