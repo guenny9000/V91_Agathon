@@ -175,6 +175,7 @@ class TaskCycle:
             raise TaskCycleError("payload must be a mapping")
         body = {
             "schema": TASK_OFFER_SCHEMA,
+            "recipient_peer_id": peer_id.strip(),
             "task_id": task_id.strip(),
             "capability": capability.strip(),
             "payload": dict(payload),
@@ -222,6 +223,7 @@ class TaskCycle:
         task_id = body.get("task_id", "")
         if (
             body.get("schema") != TASK_OFFER_SCHEMA
+            or body.get("recipient_peer_id") != self.local_peer_id
             or not isinstance(task_id, str)
             or not task_id.strip()
             or not isinstance(body.get("capability"), str)
@@ -347,7 +349,9 @@ class TaskCycle:
 
     def _send_result(self, peer_id: str, task_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
         try:
-            envelope = self._signed_envelope("task_result", "task_result", body)
+            addressed_body = dict(body)
+            addressed_body["recipient_peer_id"] = peer_id
+            envelope = self._signed_envelope("task_result", "task_result", addressed_body)
             receipt = self.outbound.deliver(envelope)
         except Exception as exc:
             self._audit(
@@ -378,6 +382,7 @@ class TaskCycle:
         task_id = body.get("task_id", "")
         if (
             body.get("schema") != TASK_RESULT_SCHEMA
+            or body.get("recipient_peer_id") != self.local_peer_id
             or not isinstance(task_id, str)
             or not task_id.strip()
             or not isinstance(body.get("status"), str)
