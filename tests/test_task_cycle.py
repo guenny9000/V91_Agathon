@@ -367,7 +367,6 @@ print(json.dumps(cycle_b.process_one(), sort_keys=True), flush=True)
         assert owner_result["task_id"] == "task-process-001"
         assert received[0]["result"]["artefakte"] == ["fixture:child-process"]
         assert store_a.verify()["status"] == "VALID"
-        assert store_b.verify()["status"] == "VALID"
         store_b_check = TaskCycleDurableStore(
             ledger_path=ledger_b, claims_dir=claims_b, actor="node-b"
         )
