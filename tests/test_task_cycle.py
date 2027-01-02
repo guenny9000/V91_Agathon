@@ -244,15 +244,20 @@ def test_task_cycle_roundtrip_across_separate_os_processes(tmp_path):
 
     from v91.peer_coordination import Ed25519Verifier, PeerKeyPair, PeerRegistry
     from v91.task_cycle import TaskCycle
+    from v91.task_cycle_store import TaskCycleDurableStore
     from v91.transport import FileTransport
 
     src = Path(__file__).resolve().parents[1] / "src"
     inbox_a = tmp_path / "node-a-inbox"
     inbox_b = tmp_path / "node-b-inbox"
+    ledger_a = tmp_path / "node-a-ledger.jsonl"
+    ledger_b = tmp_path / "node-b-ledger.jsonl"
+    claims_a = tmp_path / "node-a-claims"
+    claims_b = tmp_path / "node-b-claims"
     key_a = PeerKeyPair.generate()
     now = lambda: datetime.now(timezone.utc)
     registry_a = PeerRegistry(Ed25519Verifier(), now_provider=now)
-    audit_a = []
+    store_a = TaskCycleDurableStore(ledger_path=ledger_a, claims_dir=claims_a, actor="node-a")
     received = []
 
     receiver_script = r"""
@@ -265,36 +270,24 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from v91.peer_coordination import Ed25519Verifier, PeerKeyPair, PeerRegistry
 from v91.task_cycle import TaskCycle
+from v91.task_cycle_store import TaskCycleDurableStore
 from v91.transport import FileTransport
 
-src, inbox_a, inbox_b, peer_a_public = sys.argv[1:5]
+src, inbox_a, inbox_b, peer_a_public, ledger_b, claims_b = sys.argv[1:7]
 key_b = PeerKeyPair.generate()
 registry_b = PeerRegistry(Ed25519Verifier())
 registry_b.register("node-a", peer_a_public, ["task_offer"])
-sequence = 0
-
-def next_sequence():
-    global sequence
-    sequence += 1
-    return sequence
-
-claimed = set()
-def claim_task(peer_id, task_id):
-    key = (peer_id, task_id)
-    if key in claimed:
-        return False
-    claimed.add(key)
-    return True
+store_b = TaskCycleDurableStore(ledger_path=ledger_b, claims_dir=claims_b, actor="node-b")
 
 cycle_b = TaskCycle(
     local_peer_id="node-b",
     signer=key_b,
-    next_sequence=next_sequence,
+    next_sequence=store_b.next_sequence,
     inbound=FileTransport(inbox_b),
     outbound=FileTransport(inbox_a),
     registry=registry_b,
     authorize=lambda task: True,
-    claim_task=claim_task,
+    claim_task=store_b.claim_task,
     execute=lambda task: {
         "wirkung": ["read-only task completed in child process"],
         "artefakte": ["fixture:child-process"],
@@ -307,8 +300,8 @@ cycle_b = TaskCycle(
         "source": "synthetic child-process fixture",
         "uncertainty": "deterministic",
     },
-    audit=lambda record: None,
-    on_result=lambda result: None,
+    audit=store_b.audit,
+    on_result=store_b.on_result,
     now_provider=lambda: datetime.now(timezone.utc),
 )
 print(json.dumps({"ready": key_b.public_key_b64}), flush=True)
@@ -328,6 +321,8 @@ print(json.dumps(cycle_b.process_one(), sort_keys=True), flush=True)
             str(inbox_a),
             str(inbox_b),
             key_a.public_key_b64,
+            str(ledger_b),
+            str(claims_b),
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -341,16 +336,16 @@ print(json.dumps(cycle_b.process_one(), sort_keys=True), flush=True)
         cycle_a = TaskCycle(
             local_peer_id="node-a",
             signer=key_a,
-            next_sequence=_sequence(),
+            next_sequence=store_a.next_sequence,
             inbound=FileTransport(inbox_a),
             outbound=FileTransport(inbox_b),
             registry=registry_a,
             authorize=lambda task: True,
-            claim_task=lambda peer, task: True,
+            claim_task=store_a.claim_task,
             execute=lambda task: {},
             measure=lambda task, result: {},
-            audit=audit_a.append,
-            on_result=received.append,
+            audit=store_a.audit,
+            on_result=lambda result: (received.append(result), store_a.on_result(result)),
             now_provider=now,
         )
         offered = cycle_a.submit_task(
@@ -371,6 +366,10 @@ print(json.dumps(cycle_b.process_one(), sort_keys=True), flush=True)
         assert owner_result["status"] == "TASK_RESULT_ACCEPTED"
         assert owner_result["task_id"] == "task-process-001"
         assert received[0]["result"]["artefakte"] == ["fixture:child-process"]
+        assert store_a.verify()["status"] == "VALID"
+        assert store_b.verify()["status"] == "VALID"
+        assert store_a.verify()["records"] >= 4
+        assert store_b.verify()["records"] >= 7
     finally:
         if process.poll() is None:
             process.kill()
