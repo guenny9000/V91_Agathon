@@ -159,7 +159,7 @@ class TaskCycleDurableStore:
         except FileExistsError as exc:
             raise TaskCycleStoreError("peer sequence lock exists; inspect it, do not delete blindly") from exc
         try:
-            os.write(lock_fd, f"pid={os.getpid()} peer={peer_key}\\n".encode("ascii"))
+            os.write(lock_fd, f"pid={os.getpid()} peer={peer_key}\n".encode("ascii"))
             os.fsync(lock_fd)
             last_sequence = 0
             if state_path.exists() or state_path.is_symlink():
@@ -202,7 +202,7 @@ class TaskCycleDurableStore:
                 "wb", dir=self.sequence_dir, prefix=".sequence-", delete=False
             )
             try:
-                handle.write(canonical_bytes(state) + b"\\n")
+                handle.write(canonical_bytes(state) + b"\n")
                 handle.flush()
                 os.fsync(handle.fileno())
             finally:
