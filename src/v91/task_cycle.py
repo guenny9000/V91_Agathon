@@ -259,7 +259,7 @@ class TaskAgent:
             raise TaskCycleError("task_result fields do not match the contract")
         task_id, status, result = body["task_id"], body["status"], body["result"]
         if (
-            not isinstance(task_id, str) or status not in RESULT_STATUSES
+            not isinstance(task_id, str) or not isinstance(status, str) or status not in RESULT_STATUSES
             or not isinstance(result, dict)
             or self._pending.get(task_id) != peer_id
         ):
