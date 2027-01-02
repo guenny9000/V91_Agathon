@@ -22,6 +22,7 @@ from v91.peer_coordination import (
     REJECTED_ISOLATED,
     REJECTED_MALFORMED,
     REJECTED_REPLAY,
+    REJECTED_SEQUENCE_STATE,
     REJECTED_REVOKED,
     REJECTED_SCHEMA,
     REJECTED_SCOPE_ESCALATION,
@@ -33,6 +34,7 @@ from v91.peer_coordination import (
     canonical_payload,
     sign_envelope,
 )
+from v91.task_cycle_store import TaskCycleDurableStore
 
 NOW = datetime(2026, 11, 28, 7, 0, tzinfo=timezone.utc)
 ISSUED = "2026-11-28T06:00:00+00:00"
@@ -374,3 +376,46 @@ def test_real_ed25519_path_when_cryptography_is_available():
     wrong_key = sign_envelope(envelope, other_key.sign)
     # Signature by a different key over the same payload must fail.
     assert registry.verify(wrong_key).status == REJECTED_INVALID_SIGNATURE
+
+
+def test_durable_sequence_guard_rejects_replay_after_registry_restart(tmp_path):
+    ledger = (tmp_path / "peer-ledger.jsonl").resolve()
+    claims = (tmp_path / "peer-claims").resolve()
+    first_store = TaskCycleDurableStore(
+        ledger_path=ledger, claims_dir=claims, actor="node-b"
+    )
+    verifier = StaticVerifier()
+    public = verifier.register("node-a", b"secret-node-a")
+    first = PeerRegistry(
+        verifier, now_provider=lambda: NOW,
+        sequence_guard=first_store.accept_peer_sequence,
+    )
+    first.register("node-a", public, ["heartbeat"])
+    assert first.verify(_envelope("node-a", b"secret-node-a", 5)).status == ACCEPTED
+
+    reopened_store = TaskCycleDurableStore(
+        ledger_path=ledger, claims_dir=claims, actor="node-b"
+    )
+    second = PeerRegistry(
+        verifier, now_provider=lambda: NOW,
+        sequence_guard=reopened_store.accept_peer_sequence,
+    )
+    second.register("node-a", public, ["heartbeat"])
+    assert second.verify(_envelope("node-a", b"secret-node-a", 5)).status == REJECTED_REPLAY
+    assert second.verify(_envelope("node-a", b"secret-node-a", 6)).status == ACCEPTED
+
+
+def test_durable_sequence_guard_storage_error_fails_closed():
+    registry, verifier = _make_registry()
+    _register_peer(registry, verifier, "node-a", ["heartbeat"])
+
+    def unavailable(peer_id, sequence):
+        raise OSError("fixture storage unavailable")
+
+    guarded = PeerRegistry(
+        verifier, now_provider=lambda: NOW, sequence_guard=unavailable
+    )
+    _register_peer(guarded, verifier, "node-a", ["heartbeat"])
+    verdict = guarded.verify(_envelope("node-a", b"secret-node-a", 1))
+    assert verdict.status == REJECTED_SEQUENCE_STATE
+    assert guarded.last_seq("node-a") == 0

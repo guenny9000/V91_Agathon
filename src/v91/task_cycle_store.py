@@ -9,7 +9,9 @@ manual inspection rather than risking duplicate execution.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import tempfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +21,7 @@ from .ledger import append_ledger_record, canonical_bytes, verify_ledger
 
 
 CLAIM_SCHEMA = "v91.agathon.task_claim.v1"
+PEER_SEQUENCE_SCHEMA = "v91.agathon.peer_sequence_floor.v1"
 
 
 class TaskCycleStoreError(ValueError):
@@ -52,6 +55,10 @@ class TaskCycleDurableStore:
         self.claims_dir.mkdir(parents=True, exist_ok=True)
         if self.claims_dir.is_symlink() or not self.claims_dir.is_dir():
             raise TaskCycleStoreError("claims_dir must be a regular directory")
+        self.sequence_dir = self.claims_dir / "peer-sequences"
+        self.sequence_dir.mkdir(exist_ok=True)
+        if self.sequence_dir.is_symlink() or not self.sequence_dir.is_dir():
+            raise TaskCycleStoreError("peer sequence directory must be a regular directory")
 
     def verify(self) -> dict[str, Any]:
         """Verify the existing ledger read-only."""
@@ -128,6 +135,94 @@ class TaskCycleDurableStore:
         )
         return True
 
+
+    def accept_peer_sequence(self, peer_id: str, sequence: int) -> bool:
+        """Atomically persist a peer high-water mark; duplicates fail closed.
+
+        The sequence floor is written before its ledger receipt. If the
+        receipt append fails, the floor remains advanced, preventing replay.
+        A stale lock is never removed automatically and requires inspection.
+        """
+        if not isinstance(peer_id, str) or not peer_id.strip():
+            raise TaskCycleStoreError("peer_id missing")
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+            raise TaskCycleStoreError("sequence must be an integer >= 1")
+        peer_id = peer_id.strip()
+        self.verify()
+        peer_key = hashlib.sha256(peer_id.encode("utf-8")).hexdigest()
+        state_path = self.sequence_dir / f"{peer_key}.json"
+        lock_path = self.sequence_dir / f"{peer_key}.lock"
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            lock_fd = os.open(str(lock_path), flags, 0o600)
+        except FileExistsError as exc:
+            raise TaskCycleStoreError("peer sequence lock exists; inspect it, do not delete blindly") from exc
+        try:
+            os.write(lock_fd, f"pid={os.getpid()} peer={peer_key}\n".encode("ascii"))
+            os.fsync(lock_fd)
+            last_sequence = 0
+            if state_path.exists() or state_path.is_symlink():
+                if state_path.is_symlink() or not state_path.is_file():
+                    raise TaskCycleStoreError("peer sequence state is not a regular file")
+                try:
+                    current = json.loads(state_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise TaskCycleStoreError("peer sequence state is unreadable") from exc
+                if not isinstance(current, dict):
+                    raise TaskCycleStoreError("peer sequence state is malformed")
+                payload = {
+                    "schema": current.get("schema"),
+                    "peer_id": current.get("peer_id"),
+                    "last_sequence": current.get("last_sequence"),
+                }
+                expected_digest = hashlib.sha256(canonical_bytes(payload)).hexdigest()
+                if (
+                    payload["schema"] != PEER_SEQUENCE_SCHEMA
+                    or payload["peer_id"] != peer_id
+                    or isinstance(payload["last_sequence"], bool)
+                    or not isinstance(payload["last_sequence"], int)
+                    or payload["last_sequence"] < 1
+                    or current.get("state_sha256") != expected_digest
+                ):
+                    raise TaskCycleStoreError("peer sequence state integrity check failed")
+                last_sequence = payload["last_sequence"]
+            if sequence <= last_sequence:
+                return False
+            payload = {
+                "schema": PEER_SEQUENCE_SCHEMA,
+                "peer_id": peer_id,
+                "last_sequence": sequence,
+            }
+            state = {
+                **payload,
+                "state_sha256": hashlib.sha256(canonical_bytes(payload)).hexdigest(),
+            }
+            handle = tempfile.NamedTemporaryFile(
+                "wb", dir=self.sequence_dir, prefix=".sequence-", delete=False
+            )
+            try:
+                handle.write(canonical_bytes(state) + b"\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            finally:
+                handle.close()
+            os.replace(handle.name, state_path)
+            append_ledger_record(
+                self.ledger_path,
+                "PEER_SEQUENCE_ACCEPTED",
+                self.actor,
+                {"peer_id": peer_id, "sequence": sequence, "state_sha256": state["state_sha256"]},
+            )
+            return True
+        finally:
+            os.close(lock_fd)
+            try:
+                lock_path.unlink()
+            except FileNotFoundError:
+                pass
+
     def on_result(self, result: Mapping[str, Any]) -> None:
         """Store a privacy-conscious result receipt and digest, not raw output."""
         if not isinstance(result, Mapping):
@@ -158,4 +253,4 @@ class TaskCycleDurableStore:
         )
 
 
-__all__ = ["CLAIM_SCHEMA", "TaskCycleDurableStore", "TaskCycleStoreError"]
+__all__ = ["CLAIM_SCHEMA", "PEER_SEQUENCE_SCHEMA", "TaskCycleDurableStore", "TaskCycleStoreError"]

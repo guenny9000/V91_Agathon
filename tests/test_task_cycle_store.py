@@ -95,3 +95,51 @@ def test_paths_must_be_absolute_and_not_symlinks(tmp_path):
             claims_dir=link,
             actor="node-a",
         )
+
+
+def test_peer_sequence_floor_persists_and_rejects_replay_after_restart(tmp_path):
+    first = _store(tmp_path)
+    assert first.accept_peer_sequence("node-b", 7) is True
+    assert first.accept_peer_sequence("node-b", 7) is False
+    assert first.accept_peer_sequence("node-b", 6) is False
+
+    reopened = _store(tmp_path)
+    assert reopened.accept_peer_sequence("node-b", 7) is False
+    assert reopened.accept_peer_sequence("node-b", 8) is True
+    assert reopened.verify()["status"] == "VALID"
+
+
+def test_peer_sequence_floor_fails_closed_on_corrupt_state_and_stale_lock(tmp_path):
+    store = _store(tmp_path)
+    peer_key = __import__("hashlib").sha256(b"node-b").hexdigest()
+    state = store.sequence_dir / f"{peer_key}.json"
+    state.write_text("{broken}", encoding="utf-8")
+    with pytest.raises(TaskCycleStoreError):
+        store.accept_peer_sequence("node-b", 1)
+
+    state.unlink()
+    lock = store.sequence_dir / f"{peer_key}.lock"
+    lock.write_text("stale lock; inspect manually", encoding="ascii")
+    with pytest.raises(TaskCycleStoreError):
+        store.accept_peer_sequence("node-b", 1)
+    assert lock.exists()
+
+
+def test_peer_sequence_floor_rejects_bool_and_invalid_values(tmp_path):
+    store = _store(tmp_path)
+    for value in (True, False, 0, -1, "1", None):
+        with pytest.raises(TaskCycleStoreError):
+            store.accept_peer_sequence("node-b", value)
+
+
+def test_peer_sequence_floor_stays_advanced_if_ledger_receipt_fails(tmp_path):
+    store = _store(tmp_path)
+    ledger_lock = tmp_path / "node-a.jsonl.lock"
+    ledger_lock.write_text("stale ledger lock; inspect manually", encoding="ascii")
+    with pytest.raises(LedgerError):
+        store.accept_peer_sequence("node-b", 11)
+    assert store.accept_peer_sequence("node-b", 11) is False
+    assert (store.sequence_dir / (
+        __import__("hashlib").sha256(b"node-b").hexdigest() + ".json"
+    )).exists()
+    assert ledger_lock.exists()
