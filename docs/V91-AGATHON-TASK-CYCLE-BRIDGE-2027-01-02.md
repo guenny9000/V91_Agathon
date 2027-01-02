@@ -41,7 +41,8 @@ against the existing local ledger or evidence store.
 ## Evidence status
 
 The tests use temporary directories, generated test keys, synthetic task
-payloads and deterministic measurement fixtures. They prove the local
-contract composition and negative paths, not real hardware, real-world
-resource savings, physical multi-node operation, or continuous production
-service.
+payloads and deterministic measurement fixtures. One full task/result
+round-trip runs across two separate OS processes on one host. This proves
+the local process-level contract composition and negative paths, not real
+hardware, real-world resource savings, physical multi-node operation, or
+continuous production service.
